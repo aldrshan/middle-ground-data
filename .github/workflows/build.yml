@@ -58,7 +58,7 @@ jobs:
         env:
           STATE: ${{ matrix.state }}
         run: |
-          curl -fsSL --retry 3 -o in.osm.pbf "https://download.geofabrik.de/north-america/us/${STATE}-latest.osm.pbf"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 30 -o in.osm.pbf "https://download.geofabrik.de/north-america/us/${STATE}-latest.osm.pbf"
           ls -l in.osm.pbf
       - name: Build
         env:
