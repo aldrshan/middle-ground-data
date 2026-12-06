@@ -1,0 +1,103 @@
+name: Build region files
+
+# Monthly: build every state's road graph and place index from Geofabrik's
+# OpenStreetMap extracts and publish them, with manifest.json, as the latest
+# release. The app downloads from releases/latest.
+on:
+  schedule:
+    - cron: '0 7 3 * *'   # 07:00 UTC on the 3rd of each month
+  workflow_dispatch:
+    inputs:
+      states:
+        description: 'Comma-separated states, Geofabrik names (blank = all)'
+        required: false
+        default: ''
+      publish:
+        description: 'none = build only; test = pre-release (the app ignores it); release = latest'
+        type: choice
+        options: [test, none, release]
+        default: test
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-regions
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      states: ${{ steps.list.outputs.states }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        env:
+          STATES: ${{ inputs.states }}
+        run: python3 tools/states.py "$STATES" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        state: ${{ fromJson(needs.plan.outputs.states) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tools/requirements.txt
+      - run: pip install -r tools/requirements.txt
+      - name: Download the OSM extract
+        env:
+          STATE: ${{ matrix.state }}
+        run: |
+          curl -fsSL --retry 3 -o in.osm.pbf "https://download.geofabrik.de/north-america/us/${STATE}-latest.osm.pbf"
+          ls -l in.osm.pbf
+      - name: Build
+        env:
+          STATE: ${{ matrix.state }}
+        run: |
+          /usr/bin/time -v python tools/build_region.py in.osm.pbf out 2> time.txt || { cat time.txt; exit 1; }
+          grep -E 'Elapsed|Maximum resident' time.txt
+          mkdir dist
+          mv out/graph.mgr "dist/${STATE}-graph.mgr"
+          mv out/places.jsonl.gz "dist/${STATE}-places.jsonl.gz"
+          mv out/report.json "dist/${STATE}-report.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: region-${{ matrix.state }}
+          path: dist/
+          retention-days: 3
+          compression-level: 0
+
+  publish:
+    # Only when every state built, so a release never drops a state.
+    needs: build
+    if: github.event_name == 'schedule' || inputs.publish != 'none'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: region-*
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ github.event_name == 'schedule' && 'release' || inputs.publish }}
+        run: |
+          tag="data-$(date -u +%Y-%m-%d)-r${GITHUB_RUN_NUMBER}"
+          python3 tools/manifest.py dist "$tag"
+          if [ "$MODE" = release ]; then flags="--latest"; else flags="--prerelease --latest=false"; fi
+          gh release create "$tag" dist/*-graph.mgr dist/*-places.jsonl.gz dist/manifest.json \
+            --title "Region data $(date -u +%Y-%m-%d) ($MODE)" \
+            --notes "Built from Geofabrik OpenStreetMap extracts. © OpenStreetMap contributors, ODbL." \
+            $flags
