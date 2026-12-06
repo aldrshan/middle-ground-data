@@ -10,14 +10,13 @@ Each release carries per-state files, built monthly from OpenStreetMap extracts:
 |---|---|
 | `<state>-graph.mgr` | Road graph used to compute travel times on the phone |
 | `<state>-places.jsonl.gz` | Index of places (food, parks, pharmacies and so on) |
-
 | `manifest.json` | Release tag, and for each state its bounding box and each file's size and SHA-256 |
 
 The app reads `https://github.com/aldrshan/middle-ground-data/releases/latest/download/manifest.json`, then downloads the files from that release.
 
 ## How it's built
 
-`.github/workflows/build.yml` runs on the 3rd of each month. One job per state (8 at a time, to go easy on Geofabrik) downloads the Geofabrik extract and runs `tools/build_region.py`; when every state has built, a final job writes `manifest.json` and publishes the release as latest. If any state fails, nothing is published and the previous release stays latest.
+`.github/workflows/build.yml` runs on the 3rd of each month. One job per state (8 at a time, to go easy on Geofabrik) downloads the Geofabrik extract and its `.poly` outline and runs `tools/build_region.py`; when every state has built, a final job writes `manifest.json` and publishes the release as latest. If any state fails, nothing is published and the previous release stays latest.
 
 Run it by hand from the Actions tab ("Run workflow"), with a comma-separated list of states (blank = all) and a publish mode:
 
@@ -25,7 +24,11 @@ Run it by hand from the Actions tab ("Run workflow"), with a comma-separated lis
 - `none`: build only; the files stay as workflow artifacts for 3 days.
 - `release`: publishes as latest.
 
-To build one state locally: `pip install -r tools/requirements.txt`, then `python tools/build_region.py georgia-latest.osm.pbf out/georgia`. The graph file format is documented at the top of the script.
+To build one state locally: `pip install -r tools/requirements.txt`, then `python tools/build_region.py georgia-latest.osm.pbf out/georgia georgia.poly`. The graph file format is documented at the top of the script.
+
+The app joins neighboring states' graphs on the nodes their files share: Geofabrik's extracts keep every way that crosses the state line whole, so its end nodes appear in both files. The outline matters for that. The build closes roads outside the main connected network, but a one-way carriageway that crosses the line dead-ends in the extract, so with the outline the build keeps such stubs open.
+
+`tools/outlines.py` makes the simplified state outlines the app ships (`assets/state_outlines.json` in the app repo) to choose which states a trip needs. Re-run it only if Geofabrik changes its outlines.
 
 ## License and attribution
 

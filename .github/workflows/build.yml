@@ -60,12 +60,14 @@ jobs:
           STATE: ${{ matrix.state }}
         run: |
           curl -fsSL --retry 8 --retry-all-errors --retry-delay 60 -o in.osm.pbf "https://download.geofabrik.de/north-america/us/${STATE}-latest.osm.pbf"
-          ls -l in.osm.pbf
+          # The extract's outline: the build keeps the one-way stubs that cross it.
+          curl -fsSL --retry 8 --retry-all-errors --retry-delay 60 -o in.poly "https://download.geofabrik.de/north-america/us/${STATE}.poly"
+          ls -l in.osm.pbf in.poly
       - name: Build
         env:
           STATE: ${{ matrix.state }}
         run: |
-          /usr/bin/time -v python tools/build_region.py in.osm.pbf out 2> time.txt || { cat time.txt; exit 1; }
+          /usr/bin/time -v python tools/build_region.py in.osm.pbf out in.poly 2> time.txt || { cat time.txt; exit 1; }
           grep -E 'Elapsed|Maximum resident' time.txt
           mkdir dist
           mv out/graph.mgr "dist/${STATE}-graph.mgr"

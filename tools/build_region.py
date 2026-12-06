@@ -6,7 +6,11 @@ Outputs (T0 spike, candidate "Dart graph"):
   <out>/report.json      sizes, counts and tag check for the spike note
 
 Usage:
-  python tools/build_region.py georgia-latest.osm.pbf out/georgia
+  python tools/build_region.py georgia-latest.osm.pbf out/georgia [georgia.poly]
+
+The optional .poly is Geofabrik's outline for the extract. With it, island
+pruning keeps the one-way stubs that cross the state line, so the app can
+join neighboring states (T1c in the app repo).
 
 Needs: pip install -r tools/requirements.txt
 Run monthly for every state by .github/workflows/build.yml.
@@ -176,7 +180,7 @@ class Collector(osmium.SimpleHandler):
         self.way_speed.extend(sp)
 
 
-def build_graph(c):
+def build_graph(c, outside=None):
     ids = np.frombuffer(c.ref_ids, dtype=np.int64)
     uniq, counts = np.unique(ids, return_counts=True)
     shared = counts[np.searchsorted(uniq, ids)] > 1
@@ -245,7 +249,12 @@ def build_graph(c):
     d_src, d_dst, d_len, d_car, d_bike, d_foot = (
         x[keep] for x in (d_src, d_dst, d_len, d_car, d_bike, d_foot))
 
-    prune_islands(n, d_src, d_dst, d_car, d_bike, d_foot)
+    node_outside = None
+    if outside is not None:
+        lat_a = np.frombuffer(n_lat, dtype=np.int32)
+        lon_a = np.frombuffer(n_lon, dtype=np.int32)
+        node_outside = lambda ids: outside(lon_a[ids] / 1e6, lat_a[ids] / 1e6)  # noqa: E731
+    prune_islands(n, d_src, d_dst, d_car, d_bike, d_foot, outside=node_outside)
 
     order = np.argsort(d_src, kind='stable')
     d_src, d_dst, d_len, d_car, d_bike, d_foot = (
@@ -260,14 +269,34 @@ def build_graph(c):
 
 
 PRUNED = {}
+KEPT_AT_BORDER = {}
 
 
-def prune_islands(n, src, dst, *speed_arrays):
+def _reach(n, s, d, seeds):
+    """Nodes reachable from any of [seeds] along edges s -> d."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import breadth_first_order
+
+    rows = np.concatenate([s, np.full(len(seeds), n, dtype=s.dtype)])
+    cols = np.concatenate([d, seeds.astype(d.dtype)])
+    m = coo_matrix((np.ones(len(rows), dtype=np.int8), (rows, cols)), shape=(n + 1, n + 1)).tocsr()
+    r = np.zeros(n + 1, dtype=bool)
+    r[breadth_first_order(m, n, directed=True, return_predecessors=False)] = True
+    return r[:n]
+
+
+def prune_islands(n, src, dst, *speed_arrays, outside=None):
     """Closes edges outside each mode's largest strongly connected component.
 
     Without this a point can snap onto an isolated scrap of road (a private
     drive, a mapped parking lot), and every query to it then searches the whole
     region before reporting it unreachable. Edits the speed arrays in place.
+
+    [outside] (node ids -> bool array) marks nodes beyond the state line. A
+    one-way carriageway that crosses the line dead-ends in the extract, so it
+    is not strongly connected here, but it is in the joined network. Edges on
+    a path from the main component to such a node, or from one back to the
+    main component, are kept.
     """
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -279,10 +308,64 @@ def prune_islands(n, src, dst, *speed_arrays):
         _, labels = connected_components(m, directed=True, connection='strong')
         sizes = np.bincount(labels)
         main = np.argmax(sizes)
-        bad = open_ & ((labels[src] != main) | (labels[dst] != main))
+        in_main = labels == main
+        bad = open_ & (~in_main[src] | ~in_main[dst])
+        kept = 0
+        if outside is not None and bad.any():
+            cand = np.unique(np.concatenate([src[bad], dst[bad]]))
+            out_ids = cand[outside(cand)]
+            if len(out_ids):
+                s, d = src[open_], dst[open_]
+                main_ids = np.nonzero(in_main)[0]
+                keep = ((_reach(n, s, d, main_ids) & _reach(n, d, s, out_ids))
+                        | (_reach(n, s, d, out_ids) & _reach(n, d, s, main_ids)) | in_main)
+                border = bad & keep[src] & keep[dst]
+                kept = int(border.sum())
+                bad &= ~border
         sp[bad] = 0
         PRUNED[name] = int(bad.sum())
-        print(f'{name}: largest component {sizes[main]} nodes, closed {int(bad.sum())} island edges')
+        KEPT_AT_BORDER[name] = kept
+        print(f'{name}: largest component {sizes[main]} nodes, closed {int(bad.sum())} island edges, '
+              f'kept {kept} at the state line')
+
+
+def read_poly(path):
+    """Geofabrik .poly -> (outer rings, holes), each ring an (k, 2) lon/lat array."""
+    outer, holes, ring, hole = [], [], None, False
+    with open(path, encoding='utf-8') as f:
+        lines = [x.strip() for x in f if x.strip()]
+    for line in lines[1:]:
+        if line == 'END':
+            if ring is not None:
+                (holes if hole else outer).append(np.array(ring))
+                ring = None
+            continue
+        if ring is None:
+            hole, ring = line.startswith('!'), []
+            continue
+        ring.append([float(v) for v in line.split()[:2]])
+    return outer, holes
+
+
+def _in_rings(rings, x, y):
+    inside = np.zeros(len(x), dtype=bool)
+    for r in rings:
+        xi, yi = r[:, 0], r[:, 1]
+        xj, yj = np.roll(xi, 1), np.roll(yi, 1)
+        hit = np.zeros(len(x), dtype=bool)
+        for k in range(len(r)):
+            c = (yi[k] > y) != (yj[k] > y)
+            if c.any():
+                xc = (xj[k] - xi[k]) * (y[c] - yi[k]) / (yj[k] - yi[k]) + xi[k]
+                hit[np.nonzero(c)[0][x[c] < xc]] ^= True
+        inside |= hit
+    return inside
+
+
+def outside_poly(path):
+    """A function (lon array, lat array) -> bool array: True beyond the outline."""
+    outer, holes = read_poly(path)
+    return lambda x, y: ~_in_rings(outer, x, y) | _in_rings(holes, x, y)
 
 
 def write_graph(g, path):
@@ -297,6 +380,7 @@ def write_graph(g, path):
 
 def main():
     pbf, out = sys.argv[1], sys.argv[2]
+    poly = sys.argv[3] if len(sys.argv) > 3 else None
     os.makedirs(out, exist_ok=True)
     t0 = time.time()
     c = Collector()
@@ -305,7 +389,7 @@ def main():
     print(f'read: {len(c.way_start) - 1} routable ways, {len(c.ref_ids)} refs, '
           f'{len(c.places)} places in {t1 - t0:.0f}s')
 
-    g = build_graph(c)
+    g = build_graph(c, outside_poly(poly) if poly else None)
     graph_path = os.path.join(out, 'graph.mgr')
     n, e = write_graph(g, graph_path)
     t2 = time.time()
@@ -337,6 +421,7 @@ def main():
         'car_edges': int((g['car'] > 0).sum()), 'bike_edges': int((g['bike'] > 0).sum()),
         'foot_edges': int((g['foot'] > 0).sum()),
         'island_edges_closed': PRUNED,
+        'border_edges_kept': KEPT_AT_BORDER if poly else None,
         # [min lon, min lat, max lon, max lat] of the graph's nodes, for
         # choosing which states cover a trip (T1c).
         'bbox': [round(int(g['lon'].min()) / 1e6, 6), round(int(g['lat'].min()) / 1e6, 6),
