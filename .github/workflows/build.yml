@@ -43,7 +43,8 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 20
+      # Geofabrik refuses connections when too many runners download at once.
+      max-parallel: 8
       matrix:
         state: ${{ fromJson(needs.plan.outputs.states) }}
     steps:
@@ -58,7 +59,7 @@ jobs:
         env:
           STATE: ${{ matrix.state }}
         run: |
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 30 -o in.osm.pbf "https://download.geofabrik.de/north-america/us/${STATE}-latest.osm.pbf"
+          curl -fsSL --retry 8 --retry-all-errors --retry-delay 60 -o in.osm.pbf "https://download.geofabrik.de/north-america/us/${STATE}-latest.osm.pbf"
           ls -l in.osm.pbf
       - name: Build
         env:

@@ -17,7 +17,7 @@ The app reads `https://github.com/aldrshan/middle-ground-data/releases/latest/do
 
 ## How it's built
 
-`.github/workflows/build.yml` runs on the 3rd of each month. One job per state downloads the Geofabrik extract and runs `tools/build_region.py`; when every state has built, a final job writes `manifest.json` and publishes the release as latest. If any state fails, nothing is published and the previous release stays latest.
+`.github/workflows/build.yml` runs on the 3rd of each month. One job per state (8 at a time, to go easy on Geofabrik) downloads the Geofabrik extract and runs `tools/build_region.py`; when every state has built, a final job writes `manifest.json` and publishes the release as latest. If any state fails, nothing is published and the previous release stays latest.
 
 Run it by hand from the Actions tab ("Run workflow"), with a comma-separated list of states (blank = all) and a publish mode:
 
