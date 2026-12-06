@@ -34,6 +34,6 @@ If this policy changes, the new version will be posted here with a new effective
 
 ## Contact
 
-Questions about this policy: open an issue at https://github.com/aldrshan/middle-ground-data/issues.
+Questions about this policy: email skied-french-brim@duck.com, or open an issue at https://github.com/aldrshan/middle-ground-data/issues.
 
 Map data © OpenStreetMap contributors, available under the Open Database License (ODbL).
