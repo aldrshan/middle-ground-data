@@ -140,13 +140,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: us-highways
-          path: dist
+          path: us
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           MODE: ${{ github.event_name == 'schedule' && 'release' || inputs.publish }}
         run: |
           tag="data-$(date -u +%Y-%m-%d)-r${GITHUB_RUN_NUMBER}"
+          # Only the map: the join's us-highways-report.json would look like a state to manifest.py.
+          cp us/us-highways.mgr dist/
           python3 tools/manifest.py dist "$tag"
           if [ "$MODE" = release ]; then flags="--latest"; else flags="--prerelease --latest=false"; fi
           gh release create "$tag" dist/*-graph.mgr dist/*-places.jsonl.gz dist/us-highways.mgr dist/manifest.json \
