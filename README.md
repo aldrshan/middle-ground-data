@@ -10,13 +10,14 @@ Each release carries per-state files, built monthly from OpenStreetMap extracts:
 |---|---|
 | `<state>-graph.mgr` | Road graph used to compute travel times on the phone |
 | `<state>-places.jsonl.gz` | Index of places (food, parks, pharmacies and so on) |
-| `manifest.json` | Release tag, and for each state its bounding box and each file's size and SHA-256 |
+| `us-highways.mgr` | National highway map: motorway, trunk and primary roads of all states in one graph. The app ships it built in. |
+| `manifest.json` | Release tag, for each state its bounding box and each file's size and SHA-256, and the highway map's size and SHA-256 under `highways` |
 
 The app reads `https://github.com/aldrshan/middle-ground-data/releases/latest/download/manifest.json`, then downloads the files from that release.
 
 ## How it's built
 
-`.github/workflows/build.yml` runs on the 3rd of each month. One job per state (8 at a time, to go easy on Geofabrik) downloads the Geofabrik extract and its `.poly` outline and runs `tools/build_region.py`; when every state has built, a final job writes `manifest.json` and publishes the release as latest. If any state fails, nothing is published and the previous release stays latest.
+`.github/workflows/build.yml` runs on the 3rd of each month. One job per state (8 at a time, to go easy on Geofabrik) downloads the Geofabrik extract and its `.poly` outline and runs `tools/build_region.py` twice on it: once in full, once with `--highways` for major roads only. A join job merges the 51 highway pieces into `us-highways.mgr` (`tools/join_highways.py`). When every state and the join have built, a final job writes `manifest.json` and publishes the release as latest. If any state fails, nothing is published and the previous release stays latest.
 
 Run it by hand from the Actions tab ("Run workflow"), with a comma-separated list of states (blank = all) and a publish mode:
 

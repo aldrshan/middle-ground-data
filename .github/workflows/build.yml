@@ -1,8 +1,11 @@
 name: Build region files
 
 # Monthly: build every state's road graph and place index from Geofabrik's
-# OpenStreetMap extracts and publish them, with manifest.json, as the latest
-# release. The app downloads from releases/latest.
+# OpenStreetMap extracts, plus each state's major roads, joined into the
+# national highway map (us-highways.mgr, T1e), and publish them with
+# manifest.json as the latest release. The app downloads states from
+# releases/latest; the highway map is copied into the app before a release
+# build (tools/fetch_highways.py in the app repo).
 on:
   schedule:
     - cron: '0 7 3 * *'   # 07:00 UTC on the 3rd of each month
@@ -17,10 +20,6 @@ on:
         type: choice
         options: [test, none, release]
         default: test
-      highways:
-        description: 'T1d spike: build only major roads and join them into us-highways.mgr (a run artifact; never published)'
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -70,24 +69,37 @@ jobs:
       - name: Build
         env:
           STATE: ${{ matrix.state }}
-          FLAGS: ${{ inputs.highways && '--highways' || '' }}
         run: |
-          /usr/bin/time -v python tools/build_region.py in.osm.pbf out in.poly $FLAGS 2> time.txt || { cat time.txt; exit 1; }
+          /usr/bin/time -v python tools/build_region.py in.osm.pbf out in.poly 2> time.txt || { cat time.txt; exit 1; }
           grep -E 'Elapsed|Maximum resident' time.txt
           mkdir dist
           mv out/graph.mgr "dist/${STATE}-graph.mgr"
           mv out/places.jsonl.gz "dist/${STATE}-places.jsonl.gz"
           mv out/report.json "dist/${STATE}-report.json"
+      - name: Build the highway piece
+        # Same extract, so no second Geofabrik download.
+        env:
+          STATE: ${{ matrix.state }}
+        run: |
+          python tools/build_region.py in.osm.pbf out-hw in.poly --highways
+          mkdir hw
+          mv out-hw/graph.mgr "hw/${STATE}-graph.mgr"
+          mv out-hw/report.json "hw/${STATE}-report.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.highways && 'hw' || 'region' }}-${{ matrix.state }}
+          name: region-${{ matrix.state }}
           path: dist/
+          retention-days: 3
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hw-${{ matrix.state }}
+          path: hw/
           retention-days: 3
           compression-level: 0
 
   join-highways:
     needs: build
-    if: inputs.highways
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -105,17 +117,18 @@ jobs:
       - run: |
           mkdir us
           python tools/join_highways.py us/us-highways.mgr dist/*-graph.mgr
-          cp dist/*-report.json us/
+          ls -l us/
       - uses: actions/upload-artifact@v4
         with:
           name: us-highways
           path: us/
           retention-days: 7
+          compression-level: 0
 
   publish:
     # Only when every state built, so a release never drops a state.
-    needs: build
-    if: github.event_name == 'schedule' || (inputs.publish != 'none' && !inputs.highways)
+    needs: [build, join-highways]
+    if: github.event_name == 'schedule' || inputs.publish != 'none'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -124,6 +137,10 @@ jobs:
           pattern: region-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: us-highways
+          path: dist
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -132,7 +149,7 @@ jobs:
           tag="data-$(date -u +%Y-%m-%d)-r${GITHUB_RUN_NUMBER}"
           python3 tools/manifest.py dist "$tag"
           if [ "$MODE" = release ]; then flags="--latest"; else flags="--prerelease --latest=false"; fi
-          gh release create "$tag" dist/*-graph.mgr dist/*-places.jsonl.gz dist/manifest.json \
+          gh release create "$tag" dist/*-graph.mgr dist/*-places.jsonl.gz dist/us-highways.mgr dist/manifest.json \
             --title "Region data $(date -u +%Y-%m-%d) ($MODE)" \
             --notes "Built from Geofabrik OpenStreetMap extracts. © OpenStreetMap contributors, ODbL." \
             $flags

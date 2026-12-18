@@ -3,7 +3,9 @@
   python tools/manifest.py dist <release tag>
 
 The folder holds <state>-graph.mgr, <state>-places.jsonl.gz and
-<state>-report.json for each state. The app reads the manifest from
+<state>-report.json for each state, and us-highways.mgr, the national
+highway map (T1e; listed under "highways", which format 1 readers ignore).
+The app reads the manifest from
 https://github.com/aldrshan/middle-ground-data/releases/latest/download/manifest.json
 then downloads each file from the tagged release and checks its size and
 SHA-256.
@@ -51,6 +53,9 @@ def main():
         'attribution': '© OpenStreetMap contributors, ODbL',
         'states': states,
     }
+    hw = os.path.join(folder, 'us-highways.mgr')
+    if os.path.exists(hw):
+        manifest['highways'] = describe(hw)
     with open(os.path.join(folder, 'manifest.json'), 'w', encoding='utf-8') as f:
         json.dump(manifest, f, indent=1, ensure_ascii=False)
     print(f'manifest: {len(states)} states')
