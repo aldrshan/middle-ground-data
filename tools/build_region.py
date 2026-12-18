@@ -6,7 +6,14 @@ Outputs (T0 spike, candidate "Dart graph"):
   <out>/report.json      sizes, counts and tag check for the spike note
 
 Usage:
-  python tools/build_region.py georgia-latest.osm.pbf out/georgia [georgia.poly]
+  python tools/build_region.py georgia-latest.osm.pbf out/georgia [georgia.poly] [--highways]
+
+--highways (T1d spike) builds only the major roads (motorway, trunk, primary
+and their links), for cars, with no places: one piece of the national
+highway graph, which tools/join_highways.py joins into one file. Its nodes
+are highway junctions, way ends and points every HIGHWAY_EDGE_M; junctions
+and way ends are also nodes of the full state graph, so the app joins the
+two on shared coordinates like neighboring states.
 
 The optional .poly is Geofabrik's outline for the extract. With it, island
 pruning keeps the one-way stubs that cross the state line, so the app can
@@ -48,6 +55,11 @@ import numpy as np
 import osmium
 
 MAX_EDGE_M = 200.0
+HIGHWAY_EDGE_M = 6000.0
+# Edge lengths are u16 decimeters: an edge is cut before it passes this.
+EDGE_LIMIT_M = 6500.0
+
+HIGHWAYS = {'motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link'}
 
 # km/h by highway type. Missing = not allowed for that mode.
 CAR = {
@@ -85,11 +97,18 @@ PLACE_TAGS = {
 }
 
 
-def way_speeds(tags):
+def way_speeds(tags, highways_only=False):
     """Returns (car_fwd, car_bwd, bike_fwd, bike_bwd, foot) km/h, or None."""
     hw = tags.get('highway')
     if hw is None or tags.get('area') == 'yes':
         return None
+    if highways_only:
+        if hw not in HIGHWAYS:
+            return None
+        sp = way_speeds(tags)
+        if sp is None or sp[0] == sp[1] == 0:
+            return None
+        return sp[0], sp[1], 0, 0, 0
     access = tags.get('access')
     car = CAR.get(hw, 0)
     bike = BIKE.get(hw, 0)
@@ -131,8 +150,9 @@ def address(tags):
 
 
 class Collector(osmium.SimpleHandler):
-    def __init__(self):
+    def __init__(self, highways_only=False):
         super().__init__()
+        self.highways_only = highways_only
         self.ref_ids = array('q')
         self.ref_lat = array('i')
         self.ref_lon = array('i')
@@ -150,13 +170,15 @@ class Collector(osmium.SimpleHandler):
                                 'lat': round(lat, 6), 'lon': round(lon, 6), 'tags': hits})
 
     def node(self, n):
-        if len(n.tags) > 1:
+        if len(n.tags) > 1 and not self.highways_only:
             self._place(n.tags, n.location.lat, n.location.lon, f'n{n.id}')
 
     def way(self, w):
         tags = w.tags
-        sp = way_speeds(tags)
+        sp = way_speeds(tags, self.highways_only)
         if sp is None:
+            if self.highways_only:
+                return
             if len(tags) > 1 and w.is_closed() and len(w.nodes) > 2:
                 try:
                     lats = [n.location.lat for n in w.nodes]
@@ -180,7 +202,7 @@ class Collector(osmium.SimpleHandler):
         self.way_speed.extend(sp)
 
 
-def build_graph(c, outside=None):
+def build_graph(c, outside=None, max_edge_m=MAX_EDGE_M):
     ids = np.frombuffer(c.ref_ids, dtype=np.int64)
     uniq, counts = np.unique(ids, return_counts=True)
     shared = counts[np.searchsorted(uniq, ids)] > 1
@@ -222,8 +244,17 @@ def build_graph(c, outside=None):
                 kx = kx_cache[band] = math.cos(math.radians(la1 / 1e6))
             dy = (la1 - la0) * 0.1111949  # 1e-6 deg lat in meters
             dx = (lon[i] - lon[i - 1]) * 0.1111949 * kx
-            acc += math.sqrt(dx * dx + dy * dy)
-            if shared[i] or i == b - 1 or acc >= MAX_EDGE_M:
+            seg = math.sqrt(dx * dx + dy * dy)
+            if acc > 0 and acc + seg > EDGE_LIMIT_M:
+                # Cut at the previous point so the length fits in u16 dm.
+                dst = key(i - 1)
+                e_src.append(src)
+                e_dst.append(dst)
+                e_len.append(min(65535, max(1, round(acc * 10))))
+                e_spd.extend(sp)
+                src, acc = dst, 0.0
+            acc += seg
+            if shared[i] or i == b - 1 or acc >= max_edge_m:
                 dst = key(i)
                 if dst != src:
                     e_src.append(src)
@@ -379,17 +410,20 @@ def write_graph(g, path):
 
 
 def main():
-    pbf, out = sys.argv[1], sys.argv[2]
-    poly = sys.argv[3] if len(sys.argv) > 3 else None
+    args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    highways = '--highways' in sys.argv[1:]
+    pbf, out = args[0], args[1]
+    poly = args[2] if len(args) > 2 else None
     os.makedirs(out, exist_ok=True)
     t0 = time.time()
-    c = Collector()
+    c = Collector(highways)
     c.apply_file(pbf, locations=True, idx='flex_mem')
     t1 = time.time()
     print(f'read: {len(c.way_start) - 1} routable ways, {len(c.ref_ids)} refs, '
           f'{len(c.places)} places in {t1 - t0:.0f}s')
 
-    g = build_graph(c, outside_poly(poly) if poly else None)
+    g = build_graph(c, outside_poly(poly) if poly else None,
+                    HIGHWAY_EDGE_M if highways else MAX_EDGE_M)
     graph_path = os.path.join(out, 'graph.mgr')
     n, e = write_graph(g, graph_path)
     t2 = time.time()
@@ -428,6 +462,7 @@ def main():
                  round(int(g['lon'].max()) / 1e6, 6), round(int(g['lat'].max()) / 1e6, 6)],
         'places': len(c.places), 'places_with_address': with_address,
         'tag_counts': dict(sorted(tag_counts.items())), 'samples': samples,
+        'highways_only': highways,
         'build_seconds': round(time.time() - t0),
     }
     with open(os.path.join(out, 'report.json'), 'w', encoding='utf-8') as f:

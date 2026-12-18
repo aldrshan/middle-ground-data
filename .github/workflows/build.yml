@@ -17,6 +17,10 @@ on:
         type: choice
         options: [test, none, release]
         default: test
+      highways:
+        description: 'T1d spike: build only major roads and join them into us-highways.mgr (a run artifact; never published)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -66,8 +70,9 @@ jobs:
       - name: Build
         env:
           STATE: ${{ matrix.state }}
+          FLAGS: ${{ inputs.highways && '--highways' || '' }}
         run: |
-          /usr/bin/time -v python tools/build_region.py in.osm.pbf out in.poly 2> time.txt || { cat time.txt; exit 1; }
+          /usr/bin/time -v python tools/build_region.py in.osm.pbf out in.poly $FLAGS 2> time.txt || { cat time.txt; exit 1; }
           grep -E 'Elapsed|Maximum resident' time.txt
           mkdir dist
           mv out/graph.mgr "dist/${STATE}-graph.mgr"
@@ -75,15 +80,42 @@ jobs:
           mv out/report.json "dist/${STATE}-report.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: region-${{ matrix.state }}
+          name: ${{ inputs.highways && 'hw' || 'region' }}-${{ matrix.state }}
           path: dist/
           retention-days: 3
           compression-level: 0
 
+  join-highways:
+    needs: build
+    if: inputs.highways
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tools/requirements.txt
+      - run: pip install -r tools/requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hw-*
+          path: dist
+          merge-multiple: true
+      - run: |
+          mkdir us
+          python tools/join_highways.py us/us-highways.mgr dist/*-graph.mgr
+          cp dist/*-report.json us/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: us-highways
+          path: us/
+          retention-days: 7
+
   publish:
     # Only when every state built, so a release never drops a state.
     needs: build
-    if: github.event_name == 'schedule' || inputs.publish != 'none'
+    if: github.event_name == 'schedule' || (inputs.publish != 'none' && !inputs.highways)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
