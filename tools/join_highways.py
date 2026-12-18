@@ -7,7 +7,7 @@ Usage:
 Nodes with identical coordinates become one node: Geofabrik's extracts keep
 ways that cross a state line whole, so those ways and their end nodes are in
 both states' files. Duplicate edges are dropped, the islands left over (state
-line stubs that join nothing) are pruned, closed edges and unused nodes are
+line stubs that join nothing, networks under MIN_NETWORK nodes) are pruned, closed edges and unused nodes are
 removed, and the result is written in the same MGR1 format.
 """
 
@@ -18,9 +18,13 @@ import sys
 import time
 
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from build_region import prune_islands, write_graph  # noqa: E402
+from build_region import write_graph  # noqa: E402
+
+MIN_NETWORK = 100
 
 
 def read_mgr(path):
@@ -70,9 +74,16 @@ def main():
     src, dst, ln, car = (x[~dup] for x in (src, dst, ln, car))
     print(f'dropped {int(dup.sum())} duplicate edges')
 
-    car = car.copy()
-    prune_islands(n, src, dst, car)
-    ok = car > 0
+    # Keep every strongly connected network of at least MIN_NETWORK nodes,
+    # not only the largest: Alaska, Hawaii (each island) and ferry-only
+    # places have highway networks of their own.
+    m = coo_matrix((np.ones(len(src), dtype=np.int8), (src, dst)), shape=(n, n)).tocsr()
+    _, labels = connected_components(m, directed=True, connection='strong')
+    sizes = np.bincount(labels)
+    big = sizes >= MIN_NETWORK
+    ok = big[labels[src]] & big[labels[dst]] & (labels[src] == labels[dst])
+    print(f'kept {int(big.sum())} networks of {MIN_NETWORK}+ nodes; '
+          f'dropped {int((~ok).sum())} edges in smaller ones')
     src, dst, ln, car = src[ok], dst[ok], ln[ok], car[ok]
 
     used = np.zeros(n, dtype=bool)
