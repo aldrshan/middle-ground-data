@@ -94,6 +94,12 @@ PLACE_TAGS = {
     ('amenity', 'pharmacy'), ('healthcare', 'pharmacy'), ('shop', 'chemist'),
     ('amenity', 'hospital'), ('amenity', 'clinic'), ('healthcare', 'clinic'),
     ('amenity', 'doctors'),
+    # Attractions (T19): sightseeing only, no monuments or memorials (often
+    # roadside plaques), no entertainment venues.
+    ('tourism', 'attraction'), ('tourism', 'museum'), ('tourism', 'gallery'),
+    ('tourism', 'zoo'), ('tourism', 'aquarium'), ('tourism', 'theme_park'),
+    ('tourism', 'viewpoint'), ('leisure', 'water_park'),
+    ('historic', 'fort'), ('historic', 'battlefield'), ('historic', 'castle'),
 }
 
 
