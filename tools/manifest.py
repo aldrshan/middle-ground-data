@@ -2,13 +2,18 @@
 
   python tools/manifest.py dist <release tag>
 
-The folder holds <state>-graph.mgr, <state>-places.jsonl.gz and
-<state>-report.json for each state, and us-highways.mgr, the national
-highway map (T1e; listed under "highways", which format 1 readers ignore).
+The folder holds <state>-graph.mgr, <state>-graph.mgr.gz (gzip -k),
+<state>-places.jsonl.gz and <state>-report.json for each state, and
+us-highways.mgr, the national highway map (T1e; listed under "highways").
 The app reads the manifest from
 https://github.com/aldrshan/middle-ground-data/releases/latest/download/manifest.json
 then downloads each file from the tagged release and checks its size and
 SHA-256.
+
+Format 2 (T1f): the release carries each graph gzipped only. Its entry
+describes the .gz file, plus "unpacked": the size and SHA-256 of graph.mgr,
+which the app checks after unpacking. Apps that read only format 1 can't
+download from a format 2 release (the user chose a clean switch).
 """
 
 import hashlib
@@ -17,7 +22,7 @@ import os
 import sys
 from datetime import datetime, timezone
 
-FORMAT = 1  # bump when the manifest's shape changes
+FORMAT = 2  # bump when the manifest's shape changes
 
 
 def describe(path):
@@ -37,9 +42,15 @@ def main():
         state = name[:-len('-report.json')]
         with open(os.path.join(folder, name), encoding='utf-8') as f:
             report = json.load(f)
+        raw = os.path.join(folder, f'{state}-graph.mgr')
+        if not os.path.exists(raw + '.gz'):
+            sys.exit(f'{state}: {raw}.gz is missing (gzip -k the graph first)')
+        graph = describe(raw + '.gz')
+        unpacked = describe(raw)
+        graph['unpacked'] = {'bytes': unpacked['bytes'], 'sha256': unpacked['sha256']}
         states[state] = {
             'bbox': report['bbox'],
-            'graph': describe(os.path.join(folder, f'{state}-graph.mgr')),
+            'graph': graph,
             'places': describe(os.path.join(folder, f'{state}-places.jsonl.gz')),
             'nodes': report['nodes'],
             'places_count': report['places'],
