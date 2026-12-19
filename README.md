@@ -8,10 +8,10 @@ Each release carries per-state files, built monthly from OpenStreetMap extracts:
 
 | File | What |
 |---|---|
-| `<state>-graph.mgr` | Road graph used to compute travel times on the phone |
+| `<state>-graph.mgr.gz` | Road graph used to compute travel times on the phone, gzipped (about half the size; the app unpacks it once). Releases before manifest format 2 carry it as plain `<state>-graph.mgr`. |
 | `<state>-places.jsonl.gz` | Index of places (food, parks, pharmacies and so on) |
 | `us-highways.mgr` | National highway map: motorway, trunk and primary roads of all states in one graph. The app ships it built in. |
-| `manifest.json` | Release tag, for each state its bounding box and each file's size and SHA-256, and the highway map's size and SHA-256 under `highways` |
+| `manifest.json` | Format 2: release tag, for each state its bounding box and each file's size and SHA-256 (the graph's also unpacked, under `unpacked`), and the highway map's size and SHA-256 under `highways` |
 
 The app reads `https://github.com/aldrshan/middle-ground-data/releases/latest/download/manifest.json`, then downloads the files from that release.
 

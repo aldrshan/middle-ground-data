@@ -76,6 +76,10 @@ jobs:
           mv out/graph.mgr "dist/${STATE}-graph.mgr"
           mv out/places.jsonl.gz "dist/${STATE}-places.jsonl.gz"
           mv out/report.json "dist/${STATE}-report.json"
+          # Releases carry the graph gzipped (T1f, about half the size); the
+          # raw file stays for manifest.py, which lists its unpacked hash.
+          gzip -6 -k -n "dist/${STATE}-graph.mgr"
+          ls -l dist/
       - name: Build the highway piece
         # Same extract, so no second Geofabrik download.
         env:
@@ -151,7 +155,7 @@ jobs:
           cp us/us-highways.mgr dist/
           python3 tools/manifest.py dist "$tag"
           if [ "$MODE" = release ]; then flags="--latest"; else flags="--prerelease --latest=false"; fi
-          gh release create "$tag" dist/*-graph.mgr dist/*-places.jsonl.gz dist/us-highways.mgr dist/manifest.json \
+          gh release create "$tag" dist/*-graph.mgr.gz dist/*-places.jsonl.gz dist/us-highways.mgr dist/manifest.json \
             --title "Region data $(date -u +%Y-%m-%d) ($MODE)" \
             --notes "Built from Geofabrik OpenStreetMap extracts. © OpenStreetMap contributors, ODbL." \
             $flags
