@@ -1,6 +1,6 @@
 # Middle Ground privacy policy
 
-Effective 6 December 2026.
+Effective 19 December 2026.
 
 Middle Ground is an Android app that finds a fair place to meet: somewhere that takes two people about the same time to reach. This policy explains what the app does with your information. In short: it has no accounts, no analytics and no ads, and it does not send your information to us. We don't run a server, so we have nowhere to keep your information.
 
@@ -10,7 +10,7 @@ If you tap "Use my location", the app asks Android for your phone's location. Th
 
 ## Addresses you type
 
-To turn a typed address into a map position, the app uses the address lookup built into your phone (Android's geocoder). On most phones Google provides this service, so the address you type is sent to Google under [Google's privacy policy](https://policies.google.com/privacy). The app does not send addresses anywhere else.
+To turn a typed address into a map position, the app uses the address lookup built into your phone (Android's geocoder). The app also uses it to suggest matching addresses while you type: each time you pause, the text typed so far is looked up, even if you never tap search. On most phones Google provides this service, so what you type in an address box is sent to Google under [Google's privacy policy](https://policies.google.com/privacy). Without an internet connection, nothing is sent, and suggestions come from the map data on your phone. The app does not send addresses anywhere else.
 
 ## Map data downloads
 
