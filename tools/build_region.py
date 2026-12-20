@@ -290,12 +290,13 @@ def build_graph(c, outside=None, max_edge_m=MAX_EDGE_M):
     d_src, d_dst, d_len, d_car, d_bike, d_foot = (
         x[keep] for x in (d_src, d_dst, d_len, d_car, d_bike, d_foot))
 
+    lat_deg = np.frombuffer(n_lat, dtype=np.int32) / 1e6
+    lon_deg = np.frombuffer(n_lon, dtype=np.int32) / 1e6
     node_outside = None
     if outside is not None:
-        lat_a = np.frombuffer(n_lat, dtype=np.int32)
-        lon_a = np.frombuffer(n_lon, dtype=np.int32)
-        node_outside = lambda ids: outside(lon_a[ids] / 1e6, lat_a[ids] / 1e6)  # noqa: E731
-    prune_islands(n, d_src, d_dst, d_car, d_bike, d_foot, outside=node_outside)
+        node_outside = lambda ids: outside(lon_deg[ids], lat_deg[ids])  # noqa: E731
+    prune_islands(n, d_src, d_dst, d_car, d_bike, d_foot, outside=node_outside,
+                  lonlat=(lon_deg, lat_deg))
 
     order = np.argsort(d_src, kind='stable')
     d_src, d_dst, d_len, d_car, d_bike, d_foot = (
@@ -311,6 +312,19 @@ def build_graph(c, outside=None, max_edge_m=MAX_EDGE_M):
 
 PRUNED = {}
 KEPT_AT_BORDER = {}
+NETWORKS_KEPT = {}
+
+# Island pruning keeps the largest strongly connected network and every other
+# one that looks like an island (T1g): Hawaii's islands and ferry-only islands
+# such as Sapelo have road networks of their own. An island has at least
+# MIN_ISLAND nodes and lies at least ISLAND_GAP_M from every network already
+# kept, which water gives it. Gated bases and estates, private drives and
+# mapped parking lots sit within metres of the public roads at their gates, so
+# they are still closed: a point snapped onto one could reach nothing. Measured
+# in session 18: Schofield Barracks 17 m, Robins AFB 7 m, Kaneohe Marine base
+# 809 m from the main network; Lanai 80 km, Sapelo 6.4 km, Cumberland 3.3 km.
+MIN_ISLAND = 100
+ISLAND_GAP_M = 1000
 
 
 def _reach(n, s, d, seeds):
@@ -326,18 +340,60 @@ def _reach(n, s, d, seeds):
     return r[:n]
 
 
-def prune_islands(n, src, dst, *speed_arrays, outside=None):
-    """Closes edges outside each mode's largest strongly connected component.
+def _islands(sizes, labels, lon, lat, outside):
+    """Which strongly connected components to keep: the largest, plus islands.
 
-    Without this a point can snap onto an isolated scrap of road (a private
-    drive, a mapped parking lot), and every query to it then searches the whole
-    region before reporting it unreachable. Edits the speed arrays in place.
+    Candidates of MIN_ISLAND+ nodes are taken largest first; one is kept when
+    its nearest node is at least ISLAND_GAP_M from every node kept so far and
+    most of its nodes are inside the state (scraps of a neighbor's roads that
+    the extract cut off belong to the neighbor's file).
+    """
+    from scipy.spatial import cKDTree
+
+    order = np.argsort(sizes)[::-1]
+    big = np.zeros(len(sizes), dtype=bool)
+    big[order[0]] = True
+    cands = [c for c in order[1:] if sizes[c] >= MIN_ISLAND]
+    if not cands or lon is None:
+        return big
+    # Metres on a flat projection around the state's mean latitude: plenty
+    # for telling 1 km from 10 m.
+    kx = 111320 * np.cos(np.radians(float(lat.mean())))
+    xy = lambda ids: np.column_stack([lon[ids] * kx, lat[ids] * 110540])  # noqa: E731
+    by_label = np.argsort(labels, kind='stable')
+    starts = np.concatenate([[0], np.cumsum(np.bincount(labels, minlength=len(sizes)))])
+    members = lambda c: by_label[starts[c]:starts[c + 1]]  # noqa: E731
+    main_tree = cKDTree(xy(members(order[0])))
+    others = []
+    for c in cands:
+        ids = members(c)
+        if outside is not None and outside(ids).mean() > 0.5:
+            continue
+        pts = xy(ids)
+        gap = main_tree.query(pts, distance_upper_bound=ISLAND_GAP_M)[0].min()
+        if gap >= ISLAND_GAP_M and others:
+            gap = cKDTree(np.concatenate(others)).query(pts, distance_upper_bound=ISLAND_GAP_M)[0].min()
+        if gap >= ISLAND_GAP_M:
+            big[c] = True
+            others.append(pts)
+    return big
+
+
+def prune_islands(n, src, dst, *speed_arrays, outside=None, lonlat=None):
+    """Closes edges outside each mode's main strongly connected components.
+
+    The main components are the largest one and the islands `_islands` picks
+    (T1g). Without this a point can snap onto an isolated scrap of road (a
+    private drive, a mapped parking lot, a gated base), and every query to it
+    then searches the whole region before reporting it unreachable. Edits the
+    speed arrays in place. [lonlat] is (lon, lat) of every node, in degrees;
+    without it only the largest component is kept.
 
     [outside] (node ids -> bool array) marks nodes beyond the state line. A
     one-way carriageway that crosses the line dead-ends in the extract, so it
     is not strongly connected here, but it is in the joined network. Edges on
-    a path from the main component to such a node, or from one back to the
-    main component, are kept.
+    a path from a main component to such a node, or from one back to a main
+    component, are kept.
     """
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -348,8 +404,9 @@ def prune_islands(n, src, dst, *speed_arrays, outside=None):
                         (src[open_], dst[open_])), shape=(n, n)).tocsr()
         _, labels = connected_components(m, directed=True, connection='strong')
         sizes = np.bincount(labels)
-        main = np.argmax(sizes)
-        in_main = labels == main
+        lon, lat = lonlat if lonlat is not None else (None, None)
+        big = _islands(sizes, labels, lon, lat, outside)
+        in_main = big[labels]
         bad = open_ & (~in_main[src] | ~in_main[dst])
         kept = 0
         if outside is not None and bad.any():
@@ -366,8 +423,9 @@ def prune_islands(n, src, dst, *speed_arrays, outside=None):
         sp[bad] = 0
         PRUNED[name] = int(bad.sum())
         KEPT_AT_BORDER[name] = kept
-        print(f'{name}: largest component {sizes[main]} nodes, closed {int(bad.sum())} island edges, '
-              f'kept {kept} at the state line')
+        NETWORKS_KEPT[name] = int(big.sum())
+        print(f'{name}: kept {int(big.sum())} networks {np.sort(sizes[big])[::-1].tolist()} nodes, '
+              f'closed {int(bad.sum())} island edges, kept {kept} at the state line')
 
 
 def read_poly(path):
@@ -465,6 +523,7 @@ def main():
         'car_edges': int((g['car'] > 0).sum()), 'bike_edges': int((g['bike'] > 0).sum()),
         'foot_edges': int((g['foot'] > 0).sum()),
         'island_edges_closed': PRUNED,
+        'networks_kept': NETWORKS_KEPT,
         'border_edges_kept': KEPT_AT_BORDER if poly else None,
         # [min lon, min lat, max lon, max lat] of the graph's nodes, for
         # choosing which states cover a trip (T1c).
