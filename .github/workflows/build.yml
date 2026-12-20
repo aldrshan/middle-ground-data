@@ -6,6 +6,8 @@ name: Build region files
 # manifest.json as the latest release. The app downloads states from
 # releases/latest; the highway map is copied into the app before a release
 # build (tools/fetch_highways.py in the app repo).
+# Map tiles (T6b): each state's tile file and a low-zoom whole-US overview,
+# cut from the newest Protomaps planet build with range requests.
 on:
   schedule:
     - cron: '0 7 3 * *'   # 07:00 UTC on the 3rd of each month
@@ -28,17 +30,60 @@ concurrency:
   group: build-regions
   cancel-in-progress: false
 
+env:
+  # Top zoom of each state's tile file: the user wants 12 now, 13 later.
+  MAP_MAXZOOM: '12'
+  OVERVIEW_MAXZOOM: '7'
+  # go-pmtiles, pinned; the SHA-256 is of the release tarball (computed
+  # in session 19: the release publishes no checksums).
+  PMTILES_VERSION: '1.31.2'
+  PMTILES_SHA256: '3ed7dbf4ec2e6dfe5e25b6f70d1ffc932729f93c86db353bf514dd71010a312f'
+
 jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
       states: ${{ steps.list.outputs.states }}
+      planet: ${{ steps.planet.outputs.planet }}
     steps:
       - uses: actions/checkout@v7
       - id: list
         env:
           STATES: ${{ inputs.states }}
         run: python3 tools/states.py "$STATES" >> "$GITHUB_OUTPUT"
+      - id: planet
+        # One planet build for the whole run, so every state's tiles match.
+        run: |
+          python3 tools/tiles.py planet | tee -a "$GITHUB_OUTPUT"
+
+  overview:
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pmtiles
+        run: |
+          f="go-pmtiles_${PMTILES_VERSION}_Linux_x86_64.tar.gz"
+          curl -fsSL --retry 5 -o "$f" "https://github.com/protomaps/go-pmtiles/releases/download/v${PMTILES_VERSION}/$f"
+          echo "${PMTILES_SHA256}  $f" | sha256sum -c -
+          tar xzf "$f" pmtiles && sudo mv pmtiles /usr/local/bin/
+      - name: Cut the overview
+        env:
+          PLANET: ${{ needs.plan.outputs.planet }}
+        run: |
+          mkdir us
+          python3 tools/tiles.py overview overview.geojson
+          for i in 1 2 3; do
+            pmtiles extract "$PLANET" us/us-overview.pmtiles --region=overview.geojson --maxzoom="$OVERVIEW_MAXZOOM" -q && break
+            [ $i = 3 ] && exit 1; sleep 60
+          done
+          ls -l us/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: us-overview
+          path: us/
+          retention-days: 7
+          compression-level: 0
 
   build:
     needs: plan
@@ -89,6 +134,24 @@ jobs:
           mkdir hw
           mv out-hw/graph.mgr "hw/${STATE}-graph.mgr"
           mv out-hw/report.json "hw/${STATE}-report.json"
+      - name: Install pmtiles
+        run: |
+          f="go-pmtiles_${PMTILES_VERSION}_Linux_x86_64.tar.gz"
+          curl -fsSL --retry 5 -o "$f" "https://github.com/protomaps/go-pmtiles/releases/download/v${PMTILES_VERSION}/$f"
+          echo "${PMTILES_SHA256}  $f" | sha256sum -c -
+          tar xzf "$f" pmtiles && sudo mv pmtiles /usr/local/bin/
+      - name: Cut the map tiles
+        # The extract's outline again, which overlaps the neighbours a little.
+        env:
+          STATE: ${{ matrix.state }}
+          PLANET: ${{ needs.plan.outputs.planet }}
+        run: |
+          python tools/tiles.py region in.poly region.geojson
+          for i in 1 2 3; do
+            pmtiles extract "$PLANET" "dist/${STATE}-map.pmtiles" --region=region.geojson --maxzoom="$MAP_MAXZOOM" -q && break
+            [ $i = 3 ] && exit 1; sleep 60
+          done
+          ls -l "dist/${STATE}-map.pmtiles"
       - uses: actions/upload-artifact@v7
         with:
           name: region-${{ matrix.state }}
@@ -131,7 +194,7 @@ jobs:
 
   publish:
     # Only when every state built, so a release never drops a state.
-    needs: [build, join-highways]
+    needs: [plan, build, join-highways, overview]
     if: github.event_name == 'schedule' || inputs.publish != 'none'
     runs-on: ubuntu-latest
     steps:
@@ -145,17 +208,23 @@ jobs:
         with:
           name: us-highways
           path: us
+      - uses: actions/download-artifact@v8
+        with:
+          name: us-overview
+          path: us
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           MODE: ${{ github.event_name == 'schedule' && 'release' || inputs.publish }}
+          PLANET: ${{ needs.plan.outputs.planet }}
         run: |
           tag="data-$(date -u +%Y-%m-%d)-r${GITHUB_RUN_NUMBER}"
-          # Only the map: the join's us-highways-report.json would look like a state to manifest.py.
-          cp us/us-highways.mgr dist/
+          # Only the maps: the join's us-highways-report.json would look like a state to manifest.py.
+          cp us/us-highways.mgr us/us-overview.pmtiles dist/
           python3 tools/manifest.py dist "$tag"
           if [ "$MODE" = release ]; then flags="--latest"; else flags="--prerelease --latest=false"; fi
-          gh release create "$tag" dist/*-graph.mgr.gz dist/*-places.jsonl.gz dist/us-highways.mgr dist/manifest.json \
+          gh release create "$tag" dist/*-graph.mgr.gz dist/*-places.jsonl.gz dist/*-map.pmtiles \
+            dist/us-highways.mgr dist/us-overview.pmtiles dist/manifest.json \
             --title "Region data $(date -u +%Y-%m-%d) ($MODE)" \
-            --notes "Built from Geofabrik OpenStreetMap extracts. © OpenStreetMap contributors, ODbL." \
+            --notes "Built from Geofabrik OpenStreetMap extracts. Map tiles cut from the Protomaps basemap build $(basename "$PLANET"). © OpenStreetMap contributors, ODbL." \
             $flags

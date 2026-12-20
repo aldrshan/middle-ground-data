@@ -14,6 +14,12 @@ Format 2 (T1f): the release carries each graph gzipped only. Its entry
 describes the .gz file, plus "unpacked": the size and SHA-256 of graph.mgr,
 which the app checks after unpacking. Apps that read only format 1 can't
 download from a format 2 release (the user chose a clean switch).
+
+Map tiles (T6b, still format 2): when the folder holds <state>-map.pmtiles,
+the state gets an optional "map" entry (name, bytes, sha256, plus the
+file's minzoom and maxzoom), and us-overview.pmtiles, the low-zoom
+whole-US map, goes under "overview". App builds from before T6c ignore
+both keys. Tile files are compressed inside, so they're not gzipped.
 """
 
 import hashlib
@@ -31,6 +37,17 @@ def describe(path):
         for chunk in iter(lambda: f.read(1 << 20), b''):
             h.update(chunk)
     return {'name': os.path.basename(path), 'bytes': os.path.getsize(path), 'sha256': h.hexdigest()}
+
+
+def describe_tiles(path):
+    """describe() plus the zoom range from the PMTiles v3 header."""
+    with open(path, 'rb') as f:
+        header = f.read(127)
+    if len(header) < 127 or header[:7] != b'PMTiles' or header[7] != 3:
+        sys.exit(f'{path} is not a PMTiles v3 file')
+    entry = describe(path)
+    entry['minzoom'], entry['maxzoom'] = header[100], header[101]
+    return entry
 
 
 def main():
@@ -55,6 +72,9 @@ def main():
             'nodes': report['nodes'],
             'places_count': report['places'],
         }
+        tiles = os.path.join(folder, f'{state}-map.pmtiles')
+        if os.path.exists(tiles):
+            states[state]['map'] = describe_tiles(tiles)
     if not states:
         sys.exit('no states found in ' + folder)
     manifest = {
@@ -67,9 +87,15 @@ def main():
     hw = os.path.join(folder, 'us-highways.mgr')
     if os.path.exists(hw):
         manifest['highways'] = describe(hw)
+    overview = os.path.join(folder, 'us-overview.pmtiles')
+    if os.path.exists(overview):
+        manifest['overview'] = describe_tiles(overview)
+    maps = sum('map' in s for s in states.values())
+    if maps and maps != len(states):
+        sys.exit(f'only {maps} of {len(states)} states have a map file')
     with open(os.path.join(folder, 'manifest.json'), 'w', encoding='utf-8') as f:
         json.dump(manifest, f, indent=1, ensure_ascii=False)
-    print(f'manifest: {len(states)} states')
+    print(f'manifest: {len(states)} states, {maps} map files, overview {"yes" if "overview" in manifest else "no"}')
 
 
 if __name__ == '__main__':
