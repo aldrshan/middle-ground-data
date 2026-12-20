@@ -34,7 +34,7 @@ jobs:
     outputs:
       states: ${{ steps.list.outputs.states }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: list
         env:
           STATES: ${{ inputs.states }}
@@ -51,8 +51,8 @@ jobs:
       matrix:
         state: ${{ fromJson(needs.plan.outputs.states) }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: pip
@@ -89,13 +89,13 @@ jobs:
           mkdir hw
           mv out-hw/graph.mgr "hw/${STATE}-graph.mgr"
           mv out-hw/report.json "hw/${STATE}-report.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: region-${{ matrix.state }}
           path: dist/
           retention-days: 3
           compression-level: 0
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: hw-${{ matrix.state }}
           path: hw/
@@ -106,14 +106,14 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: tools/requirements.txt
       - run: pip install -r tools/requirements.txt
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: hw-*
           path: dist
@@ -122,7 +122,7 @@ jobs:
           mkdir us
           python tools/join_highways.py us/us-highways.mgr dist/*-graph.mgr
           ls -l us/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: us-highways
           path: us/
@@ -135,13 +135,13 @@ jobs:
     if: github.event_name == 'schedule' || inputs.publish != 'none'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: region-*
           path: dist
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: us-highways
           path: us
