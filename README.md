@@ -10,14 +10,16 @@ Each release carries per-state files, built monthly from OpenStreetMap extracts:
 |---|---|
 | `<state>-graph.mgr.gz` | Road graph used to compute travel times on the phone, gzipped (about half the size; the app unpacks it once). Releases before manifest format 2 carry it as plain `<state>-graph.mgr`. |
 | `<state>-places.jsonl.gz` | Index of places (food, parks, pharmacies and so on) |
+| `<state>-map.pmtiles` | Map tiles for the state's outline, zoom 0–12 (Protomaps basemap, schema 4), for the map view. Georgia is about 44 MB. Already compressed inside, so not gzipped. |
 | `us-highways.mgr` | National highway map: motorway, trunk and primary roads of all states in one graph. The app ships it built in. |
-| `manifest.json` | Format 2: release tag, for each state its bounding box and each file's size and SHA-256 (the graph's also unpacked, under `unpacked`), and the highway map's size and SHA-256 under `highways` |
+| `us-overview.pmtiles` | Low-zoom map of all 50 states and DC (zoom 0–7, about 23 MB) for zoomed-out views. |
+| `manifest.json` | Format 2: release tag, for each state its bounding box and each file's size and SHA-256 (the graph's also unpacked, under `unpacked`; the tile file under `map`, with its `minzoom` and `maxzoom`), the highway map under `highways` and the overview under `overview` |
 
 The app reads `https://github.com/aldrshan/middle-ground-data/releases/latest/download/manifest.json`, then downloads the files from that release.
 
 ## How it's built
 
-`.github/workflows/build.yml` runs on the 3rd of each month. One job per state (8 at a time, to go easy on Geofabrik) downloads the Geofabrik extract and its `.poly` outline and runs `tools/build_region.py` twice on it: once in full, once with `--highways` for major roads only. A join job merges the 51 highway pieces into `us-highways.mgr` (`tools/join_highways.py`). When every state and the join have built, a final job writes `manifest.json` and publishes the release as latest. If any state fails, nothing is published and the previous release stays latest.
+`.github/workflows/build.yml` runs on the 3rd of each month. One job per state (8 at a time, to go easy on Geofabrik) downloads the Geofabrik extract and its `.poly` outline and runs `tools/build_region.py` twice on it: once in full, once with `--highways` for major roads only. A join job merges the 51 highway pieces into `us-highways.mgr` (`tools/join_highways.py`). Each state job also cuts its map tiles from the newest [Protomaps](https://protomaps.com) daily planet build with `pmtiles extract`, using the same `.poly` outline (`tools/tiles.py` turns it into GeoJSON), and an overview job cuts `us-overview.pmtiles`; the planet build is picked once per run, so every file matches. The top zoom is `MAP_MAXZOOM` in the workflow. When every state, the join and the overview have built, a final job writes `manifest.json` and publishes the release as latest. If any state fails, nothing is published and the previous release stays latest.
 
 Run it by hand from the Actions tab ("Run workflow"), with a comma-separated list of states (blank = all) and a publish mode:
 
@@ -33,4 +35,4 @@ The app joins neighboring states' graphs on the nodes their files share: Geofabr
 
 ## License and attribution
 
-The data is derived from OpenStreetMap: © OpenStreetMap contributors, available under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/). See https://www.openstreetmap.org/copyright.
+The data is derived from OpenStreetMap: © OpenStreetMap contributors, available under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/). See https://www.openstreetmap.org/copyright. The map tiles are built by [Protomaps](https://protomaps.com) from the same OpenStreetMap data.
