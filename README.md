@@ -27,6 +27,8 @@ Run it by hand from the Actions tab ("Run workflow"), with a comma-separated lis
 - `none`: build only; the files stay as workflow artifacts for 3 days.
 - `release`: publishes as latest.
 
+Old releases are deleted automatically. After each full release (monthly or `release` by hand), `tools/prune_releases.py` keeps the newest two full releases and deletes older ones with their tags, and deletes test pre-releases older than 14 days. It deletes nothing if fewer than two full releases exist or if the new one isn't latest. Phones only download from the latest release, and states already on a phone don't need their release any more. To see what it would delete: `python tools/prune_releases.py --dry-run` (needs `gh`). Tests: `python -m unittest tools/test_prune_releases.py`.
+
 To build one state locally: `pip install -r tools/requirements.txt`, then `python tools/build_region.py georgia-latest.osm.pbf out/georgia georgia.poly`. The graph file format is documented at the top of the script.
 
 The app joins neighboring states' graphs on the nodes their files share: Geofabrik's extracts keep every way that crosses the state line whole, so its end nodes appear in both files. The outline matters for that. The build closes roads outside the main connected network, but a one-way carriageway that crosses the line dead-ends in the extract, so with the outline the build keeps such stubs open.
