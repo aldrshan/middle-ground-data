@@ -228,3 +228,11 @@ jobs:
             --title "Region data $(date -u +%Y-%m-%d) ($MODE)" \
             --notes "Built from Geofabrik OpenStreetMap extracts. Map tiles cut from the Protomaps basemap build $(basename "$PLANET"). © OpenStreetMap contributors, ODbL." \
             $flags
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      - name: Delete old releases
+        # T21: after a full release, keep the newest two full releases and
+        # delete older ones; delete test pre-releases older than 14 days.
+        if: github.event_name == 'schedule' || inputs.publish == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/prune_releases.py --keep-tag "$TAG"
