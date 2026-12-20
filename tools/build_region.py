@@ -100,6 +100,10 @@ PLACE_TAGS = {
     ('tourism', 'zoo'), ('tourism', 'aquarium'), ('tourism', 'theme_park'),
     ('tourism', 'viewpoint'), ('leisure', 'water_park'),
     ('historic', 'fort'), ('historic', 'battlefield'), ('historic', 'castle'),
+    # Hotels (T20): places to get a room for the night. No campsites, cabins
+    # or short-term rentals.
+    ('tourism', 'hotel'), ('tourism', 'motel'), ('tourism', 'guest_house'),
+    ('tourism', 'hostel'),
 }
 
 
